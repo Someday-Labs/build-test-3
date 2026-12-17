@@ -1,0 +1,31 @@
+{
+  "$comment": "Single source of build limits. Read by build.yml today and by the orchestrator's Agent SDK runner (Path C) later. Changing this file in a PR requires owner approval.",
+  "model": "claude-sonnet-5-5",
+  "maxTurns": 60,
+  "timeoutMinutes": 45,
+  "maxBudgetUsd": 4,
+  "maxDiffLines": 4000,
+  "allowedTools": [
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Bash(npm:*)",
+    "Bash(npx:*)",
+    "Bash(node:*)",
+    "Bash(ls:*)",
+    "Bash(mkdir:*)",
+    "Bash(git status:*)",
+    "Bash(git diff:*)"
+  ],
+  "disallowedTools": [
+    "WebFetch",
+    "WebSearch",
+    "Bash(git push:*)",
+    "Bash(git remote:*)",
+    "Bash(curl:*)",
+    "Bash(wget:*)",
+    "Bash(gh:*)"
+  ]
+}

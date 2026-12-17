@@ -1,0 +1,154 @@
+# Builder (Path B2): Claude Code headless in Actions, billed to the build API key.
+#
+# Guarantees enforced here, in code:
+#   - The job that runs Claude has a read-only GitHub token. It cannot push.
+#   - Limits (model, turns, budget, tools) come from .github/build-policy.json on the default branch.
+#   - A separate job with no model and no API key checks the diff size, commits and pushes
+#     to build/<build_id>. The orchestrator opens the PR with its GitHub App, so PR checks run.
+#
+# Triggered by the orchestrator via workflow_dispatch. The run-name carries build_id so the
+# orchestrator can find the run it started.
+
+name: build
+run-name: "build ${{ inputs.build_id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: "Orchestrator build id (idempotency key)"
+        required: true
+        type: string
+      task_path:
+        description: "Path to the task spec in the repo"
+        required: false
+        default: "TASK.md"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      model: ${{ steps.read.outputs.model }}
+      max_turns: ${{ steps.read.outputs.max_turns }}
+      timeout_minutes: ${{ steps.read.outputs.timeout_minutes }}
+      max_budget_usd: ${{ steps.read.outputs.max_budget_usd }}
+      max_diff_lines: ${{ steps.read.outputs.max_diff_lines }}
+      allowed_tools: ${{ steps.read.outputs.allowed_tools }}
+      disallowed_tools: ${{ steps.read.outputs.disallowed_tools }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/build-policy.json
+          sparse-checkout-cone-mode: false
+      - id: read
+        run: |
+          set -euo pipefail
+          p=.github/build-policy.json
+          {
+            echo "model=$(jq -r .model $p)"
+            echo "max_turns=$(jq -r .maxTurns $p)"
+            echo "timeout_minutes=$(jq -r .timeoutMinutes $p)"
+            echo "max_budget_usd=$(jq -r .maxBudgetUsd $p)"
+            echo "max_diff_lines=$(jq -r .maxDiffLines $p)"
+            echo "allowed_tools=$(jq -r '.allowedTools | join(",")' $p)"
+            echo "disallowed_tools=$(jq -r '.disallowedTools | join(",")' $p)"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: policy
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.policy.outputs.timeout_minutes) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check task file exists
+        run: test -f "${{ inputs.task_path }}" || { echo "::error::${{ inputs.task_path }} not found"; exit 1; }
+
+      - name: Run Claude Code
+        id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_BUILD_KEY }}
+          github_token: ${{ github.token }}
+          # The orchestrator's GitHub App dispatches every build; the action refuses bot actors unless listed.
+          allowed_bots: someday-github-app
+          prompt: |
+            Implement the task described in ${{ inputs.task_path }}. Follow CLAUDE.md.
+            Work only inside this repository. Do not commit or push; leave your changes in the working tree.
+            Before finishing, update README.md so its "What works", "What's faked" and "Next steps" sections are accurate.
+          claude_args: >-
+            --model ${{ needs.policy.outputs.model }}
+            --max-turns ${{ needs.policy.outputs.max_turns }}
+            --max-budget-usd ${{ needs.policy.outputs.max_budget_usd }}
+            --allowedTools "${{ needs.policy.outputs.allowed_tools }}"
+            --disallowedTools "${{ needs.policy.outputs.disallowed_tools }}"
+
+      - name: Package changes and result
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          git add -A
+          git diff --cached --binary > out/change.patch
+          f="${{ steps.claude.outputs.execution_file }}"
+          if [ -n "$f" ] && [ -f "$f" ]; then
+            jq '[.[] | select(.type == "result")] | last
+                | {subtype, is_error, num_turns, total_cost_usd, duration_ms}' "$f" > out/result.json || echo '{}' > out/result.json
+          else
+            echo '{}' > out/result.json
+          fi
+          jq --arg c "${{ steps.claude.outputs.conclusion }}" '. + {conclusion: $c}' out/result.json > out/r.tmp && mv out/r.tmp out/result.json
+          cat out/result.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-${{ inputs.build_id }}
+          path: out/
+          retention-days: 14
+
+  publish:
+    needs: [policy, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-${{ inputs.build_id }}
+          path: /tmp/build
+
+      - name: Apply patch and enforce diff size
+        run: |
+          set -euo pipefail
+          if [ ! -s /tmp/build/change.patch ]; then echo "::error::Build produced no changes"; exit 1; fi
+          git apply --index /tmp/build/change.patch
+          lines=$(git diff --cached --numstat | awk '{a+=$1; d+=$2} END {print a+d+0}')
+          max=${{ needs.policy.outputs.max_diff_lines }}
+          echo "Diff lines: $lines (max $max)"
+          if [ "$lines" -gt "$max" ]; then echo "::error::Diff too large ($lines > $max)"; exit 1; fi
+
+      - name: Commit and push branch
+        run: |
+          set -euo pipefail
+          branch="build/${{ inputs.build_id }}"
+          git config user.name "someday-builder"
+          git config user.email "builder@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -m "Build ${{ inputs.build_id }}"
+          git push origin "$branch"
