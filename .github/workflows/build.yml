@@ -79,6 +79,9 @@ jobs:
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1
+        env:
+          # Strips credentials from the environment of the Builder's Bash, hook and MCP subprocesses (P7).
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_BUILD_KEY }}
           github_token: ${{ github.token }}
