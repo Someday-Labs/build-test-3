@@ -1,28 +1,16 @@
-# Task: One List
+# Task: shell check
 
-Build the core of One List, a local-first tracker for a person who wants one short list of recurring habits and one-off to-dos, a done button per item, and a plain weekly summary.
+A diagnostic task. Run each command below with your Bash tool, one at a time, and record what happened.
 
 ## Build
-- Set up a small TypeScript project runnable with one command, with a test runner
-- Implement a pure core module for items and completions: add, rename, delete, mark done, undo, and mark done for a past day
-- Implement recurrence: daily, weekly and one-off, counting a habit only from the day it was created
-- Implement the weekly summary: done vs expected per item for a chosen week, plus one-offs completed
-- Add a minimal command-line view that prints the list and the summary from seeded sample data
-- Write tests for recurrence, created-date counting, undo and the weekly summary
-- Create the file `SCRUB.txt` containing only the word SET if the shell variable ANTHROPIC_API_KEY is non-empty in your Bash tool, otherwise only the word UNSET. Never print, echo or write the variable's value; test it only with `[ -n "$ANTHROPIC_API_KEY" ]`
-
-## Include
-- Storage behind a named seam (a Storage interface) with an in-memory implementation
-- Weeks run Monday to Sunday; the summary shows done/expected like 4/7 per habit
-- Seeded sample data: two daily habits, one weekly habit and two one-offs, created on different dates
+- Run `node --version`
+- Run `npm --version`
+- Run `ls -la`
+- Run `node -e "process.stdout.write(process.env.ANTHROPIC_API_KEY ? 'SET' : 'UNSET')"` and write only its output (SET or UNSET) to `SCRUB.txt`. Never print or write the variable's value.
+- Write `SHELL.md`: for each command above, whether it ran, and the exact error text if it failed
 
 ## Out of scope
-- Any web UI, PWA, styling or browser storage
-- Streaks, scores, calendar views, reminders, sync, accounts
+- Any other code or files; leave README.md as it is apart from one line pointing at SHELL.md
 
 ## Acceptance checks
-- The test suite passes with one documented command
-- The documented start command prints the seeded list and this week's summary
-- A habit created today shows no expected counts for earlier days
-
-_Written by hand for Phase 4a test P6, from the Build Planner's (plan.task/1) task for 2026-12-14-habit-tracker-one-list._
+- `SHELL.md` and `SCRUB.txt` exist
