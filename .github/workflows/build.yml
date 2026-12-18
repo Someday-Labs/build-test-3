@@ -87,6 +87,8 @@ jobs:
           github_token: ${{ github.token }}
           # The orchestrator's GitHub App dispatches every build; the action refuses bot actors unless listed.
           allowed_bots: someday-github-app
+          # P6 debug only: shows tool output in the public log. Never in the template.
+          show_full_output: true
           prompt: |
             Implement the task described in ${{ inputs.task_path }}. Follow CLAUDE.md.
             Work only inside this repository. Do not commit or push; leave your changes in the working tree.
