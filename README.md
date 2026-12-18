@@ -1,5 +1,7 @@
 # Project name
 
+Shell diagnostic results: see [SHELL.md](SHELL.md).
+
 One-line description of the idea.
 
 ## Run it
