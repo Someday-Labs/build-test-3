@@ -76,6 +76,9 @@ jobs:
       - name: Check task file exists
         run: test -f "${{ inputs.task_path }}" || { echo "::error::${{ inputs.task_path }} not found"; exit 1; }
 
+      - name: Install the sandbox's dependencies (P6c)
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends socat bubblewrap
+
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1
@@ -99,6 +102,7 @@ jobs:
             --max-budget-usd ${{ needs.policy.outputs.max_budget_usd }}
             --allowedTools "${{ needs.policy.outputs.allowed_tools }}"
             --disallowedTools "${{ needs.policy.outputs.disallowed_tools }}"
+            --settings '{"sandbox":{"enabled":true,"failIfUnavailable":true,"network":{"allowedDomains":["registry.npmjs.org"]}}}'
 
       - name: Package changes and result
         if: always()
