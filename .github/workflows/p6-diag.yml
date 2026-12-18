@@ -1,0 +1,24 @@
+# P6 follow-up (Phase 4a): why Bash failed under CLAUDE_CODE_SUBPROCESS_ENV_SCRUB.
+# No model, no key: checks bubblewrap on the runner, before and after relaxing the AppArmor
+# userns restriction. Lives only in Someday-Labs/build-test-3 as .github/workflows/p6-diag.yml.
+name: p6-diag
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Runner image and bubblewrap
+        run: |
+          echo "image: ${ImageOS:-?} ${ImageVersion:-?}"
+          command -v bwrap && bwrap --version || echo "bwrap: not installed"
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone 2>&1 || true
+      - name: bwrap with PID namespace, as is
+        continue-on-error: true
+        run: bwrap --unshare-pid --ro-bind / / --proc /proc --dev /dev true && echo "bwrap OK as is"
+      - name: Relax the userns restriction
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: bwrap with PID namespace, after
+        run: bwrap --unshare-pid --ro-bind / / --proc /proc --dev /dev true && echo "bwrap OK after sysctl"
