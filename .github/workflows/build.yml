@@ -79,6 +79,23 @@ jobs:
       - name: Install the sandbox's dependencies (P6c)
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends socat bubblewrap
 
+      - name: Let the sandbox start (P6d)
+        # Ubuntu 26.04's stock bwrap-userns-restrict profile confines bwrap's children (unpriv_bwrap), which blocks
+        # Claude Code's apply-seccomp helper (anthropics/claude-code#43454). Swap it for the profile from the
+        # sandbox docs. The runner is a throwaway VM; this widens nothing the job can't already do with sudo.
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' \
+            | sudo tee /etc/apparmor.d/bwrap > /dev/null
+          sudo apparmor_parser -Q /etc/apparmor.d/bwrap
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R < /etc/apparmor.d/bwrap-userns-restrict || true
+          fi
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          label=$(bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user cat /proc/self/attr/current)
+          echo "bwrap children run as: $label"
+          case "$label" in "bwrap (unconfined)"*) ;; *) echo "::error::sandbox can't start: $label"; exit 1 ;; esac
+
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1
