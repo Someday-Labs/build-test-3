@@ -99,9 +99,6 @@ jobs:
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1
-        env:
-          # Strips credentials from the environment of the Builder's Bash, hook and MCP subprocesses (P7).
-          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_BUILD_KEY }}
           github_token: ${{ github.token }}
@@ -119,7 +116,7 @@ jobs:
             --max-budget-usd ${{ needs.policy.outputs.max_budget_usd }}
             --allowedTools "${{ needs.policy.outputs.allowed_tools }}"
             --disallowedTools "${{ needs.policy.outputs.disallowed_tools }}"
-            --settings '{"sandbox":{"enabled":true,"failIfUnavailable":true,"network":{"allowedDomains":["registry.npmjs.org"]}}}'
+            --settings '{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"credentials":{"envVars":[{"name":"ANTHROPIC_API_KEY","mode":"deny"}]},"network":{"allowedDomains":["registry.npmjs.org"]}}}'
 
       - name: Package changes and result
         if: always()
