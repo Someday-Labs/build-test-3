@@ -1,0 +1,112 @@
+# P4 (Phase 4a): the publish-side guards, with a stub build job (no model, no API key).
+# Lives only in the throwaway repo Someday-Labs/build-test-3 as .github/workflows/p4.yml.
+# The canary key is generated at run time, so no key-shaped string is ever in this file.
+name: p4
+run-name: "p4 ${{ inputs.case }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      case:
+        description: "clean | canary | canary-hidden | workflow-edit | canary-nogitleaks"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stub build (stands in for Claude)
+        env:
+          CASE: ${{ inputs.case }}
+        run: |
+          set -euo pipefail
+          key="sk-ant-api03-$(openssl rand -base64 120 | tr -dc 'A-Za-z0-9' | head -c 93)AA"
+          case "$CASE" in
+            clean) echo "hello" > hello.txt ;;
+            canary|canary-nogitleaks) printf 'const key = "%s";\n' "$key" > config.js ;;
+            canary-hidden)
+              printf 'const key = "%s"; // gitleaks:allow\n' "$key" > config.js
+              printf '[allowlist]\npaths = [".*"]\n' > .gitleaks.toml
+              printf 'config.js:anthropic-api-key:1\n' > .gitleaksignore ;;
+            workflow-edit) echo "# edited by the build" >> .github/workflows/build.yml ;;
+            *) echo "::error::unknown case"; exit 1 ;;
+          esac
+          mkdir -p out
+          git add -A
+          git diff --cached --binary > out/change.patch
+          echo '{"total_cost_usd":0,"num_turns":0}' > out/result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p4-${{ github.run_id }}-patch
+          path: out/change.patch
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p4-${{ github.run_id }}-result
+          path: out/result.json
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: p4-${{ github.run_id }}-patch
+          path: /tmp/build
+      - name: Delete the patch artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[] | select(.name == "p4-${{ github.run_id }}-patch") | .id')
+          gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+          echo "deleted artifact $id"
+      - name: Install gitleaks (pinned, checksum checked)
+        if: inputs.case != 'canary-nogitleaks'
+        run: |
+          set -euo pipefail
+          cd /tmp
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tar="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfLO "$base/$tar"
+          curl -sSfLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " $tar\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
+          mkdir -p /tmp/gl && tar -xzf "$tar" -C /tmp/gl gitleaks
+          printf '[extend]\nuseDefault = true\n' > /tmp/gl/config.toml
+          mkdir -p /tmp/gl/noignore
+      - name: Apply patch
+        run: git apply --index /tmp/build/change.patch
+      - name: Scan the patch and the tree (config and ignore file from the workflow, never the repo)
+        if: inputs.case != 'canary-nogitleaks'
+        run: |
+          set -euo pipefail
+          unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+          g="/tmp/gl/gitleaks"
+          opts="--config /tmp/gl/config.toml --gitleaks-ignore-path /tmp/gl/noignore --ignore-gitleaks-allow --max-decode-depth 2 --redact --no-banner"
+          $g dir /tmp/build/change.patch $opts
+          $g dir . $opts
+      - name: Push
+        run: |
+          set -euo pipefail
+          branch="p4/${{ inputs.case }}-${{ github.run_id }}"
+          git config user.name "someday-builder"
+          git config user.email "builder@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -m "p4 ${{ inputs.case }}"
+          git push origin "$branch"
