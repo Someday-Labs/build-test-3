@@ -96,6 +96,9 @@ jobs:
           echo "bwrap children run as: $label"
           case "$label" in "bwrap (unconfined)"*) ;; *) echo "::error::sandbox can't start: $label"; exit 1 ;; esac
 
+      - name: npm cache folder the sandbox may write (P6f)
+        run: mkdir -p ~/.npm
+
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1
@@ -116,7 +119,7 @@ jobs:
             --max-budget-usd ${{ needs.policy.outputs.max_budget_usd }}
             --allowedTools "${{ needs.policy.outputs.allowed_tools }}"
             --disallowedTools "${{ needs.policy.outputs.disallowed_tools }}"
-            --settings '{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"credentials":{"envVars":[{"name":"ANTHROPIC_API_KEY","mode":"deny"}]},"network":{"allowedDomains":["registry.npmjs.org"]}}}'
+            --settings '{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":false,"filesystem":{"allowWrite":["~/.npm"]},"credentials":{"envVars":[{"name":"ANTHROPIC_API_KEY","mode":"deny"}]},"network":{"allowedDomains":["registry.npmjs.org"]}}}'
 
       - name: Package changes and result
         if: always()
