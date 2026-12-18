@@ -2,6 +2,8 @@
 
 One-line description of the idea.
 
+Shell diagnostic results: see [SHELL.md](SHELL.md).
+
 ## Run it
 
 ```sh
