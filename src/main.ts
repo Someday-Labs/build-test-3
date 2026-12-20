@@ -27,5 +27,8 @@ function route() {
   summaryEl.hidden = !onSummary;
   (onSummary ? renderSummary : renderList)();
 }
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
 window.addEventListener("hashchange", route);
 route();
