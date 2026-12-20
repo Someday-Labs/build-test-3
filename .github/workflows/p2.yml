@@ -44,7 +44,7 @@ jobs:
           printf 'export const a = 1;\n' > src/a.ts; git add -A; git commit -qm "step 1: add the store @TahJam owner/repo#1"
           head -c 2048 /dev/urandom > logo.bin; git add -A; git commit -qm "step 2: binary file"
           if [ "$CASE" = canary-midseries ]; then
-            k="sk-ant-api03-$(LC_ALL=C tr -dc 'A-Za-z0-9_-' </dev/urandom | head -c 93)AA"
+            k="sk-ant-api03-$(openssl rand -base64 200 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-93)AA"
             printf 'const key = "%s";\n' "$k" > src/key.ts; git add -A; git commit -qm "step 3: add config"
             git rm -q src/key.ts; git commit -qm "step 4: remove config"
           fi
@@ -69,6 +69,10 @@ jobs:
           rm -f .git/config
           printf '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' "$url" > .git/config
           rm -rf .git/hooks .git/info/attributes
+          # The report leaves the tree before git sees it, whatever .gitignore says (P2r: an old .gitignore let it in).
+          t=$(mktemp -d)
+          if [ -f build-report.json ] && [ ! -L build-report.json ]; then mv build-report.json "$t/report.json"; fi
+          rm -f build-report.json
           G() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.pager=cat -c diff.external= -c user.name=someday-builder -c user.email=builder@users.noreply.github.com "$@"; }
           G merge-base --is-ancestor "$base" HEAD || { echo "::error::history does not reach the base"; exit 1; }
           [ -z "$(G rev-list --merges "$base"..HEAD)" ] || { echo "::error::merge commits"; exit 1; }
@@ -81,13 +85,12 @@ jobs:
           G format-patch -q --binary --no-stat -o out/patch "$base"..HEAD
 
           # Report envelope, encrypted with a fresh, checksum-checked age (never anything the Builder could have placed).
-          t=$(mktemp -d)
           curl -sSfL -o "$t/age.tgz" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
           echo "${AGE_SHA256}  $t/age.tgz" | sha256sum -c -
           tar -xzf "$t/age.tgz" -C "$t" --strip-components 1 age/age
-          if [ -f build-report.json ] && [ "$(stat -c%s build-report.json)" -le 32768 ]; then
-            if jq -e . build-report.json > /dev/null 2>&1; then
-              jq -c --arg id "p2-${{ github.run_id }}" '{v: 1, buildId: $id, result: {total_cost_usd: 0, num_turns: 0}, report: .}' build-report.json > "$t/env.json"
+          if [ -f "$t/report.json" ] && [ "$(stat -c%s "$t/report.json")" -le 32768 ]; then
+            if jq -e . "$t/report.json" > /dev/null 2>&1; then
+              jq -c --arg id "p2-${{ github.run_id }}" '{v: 1, buildId: $id, result: {total_cost_usd: 0, num_turns: 0}, report: .}' "$t/report.json" > "$t/env.json"
             else jq -nc '{v: 1, result: {}, reportError: "invalid_json"}' > "$t/env.json"; fi
           else jq -nc '{v: 1, result: {}, reportError: "missing_or_too_large"}' > "$t/env.json"; fi
           "$t/age" -r "$REPORT_RECIPIENT" -o out/report/envelope.age "$t/env.json"
