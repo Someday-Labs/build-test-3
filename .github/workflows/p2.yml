@@ -1,0 +1,169 @@
+# P2r (Phase 4b): the package-step and publish guards on a real runner, with a stub build job
+# (no model, no API key). Lives only in the throwaway repo Someday-Labs/build-test-3 as
+# .github/workflows/p2.yml. The canary key is generated at run time; the age recipient below is a
+# throwaway test key (its identity is in scratch/phase-4b/p4/throwaway.key, never in a repo).
+name: p2
+run-name: "p2 ${{ inputs.case }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      case:
+        description: "clean | canary-midseries | committed-report | too-many-commits"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  AGE_VERSION: "1.4.0"
+  # age-v1.4.0-linux-amd64.tar.gz, computed from the release download (age ships no checksums file; read 2026-12-19).
+  AGE_SHA256: "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
+  REPORT_RECIPIENT: "age1pq1rp4vuwc5gxe5z7qwjpagmg6ht7v53xa6k2ctqggdmvcflg9qfj2cevv90qje3pj5qnq38upmraj9859mzdt6k3n792u5f4urc2ytrvm2cuvx24wyycfayw3j74s45rn98guzn0lnydq2r2r5547889j2nsxwq6uz5j0nd6n6q7ymz64qjmyl2wpnq6lr63u7tksjchsfecgvyd2wtg2vf4qj4qqusswvqrnngpngff5v8e20qpn2skgpvxavhqc6dqrtkapjjg6rkdxzw7cdgyhtqcmwyey85skz9x3m8y4dypwux905d7r873a59jaqk68pftfndyupxgpfxxmrpdscjhz9n93ckf0mz5unms4xqtc4v98ctqz875cazx4rsj5t493scq5eedl9sumesknu0knxd8xh0r49xkpvuj8n2x2sw4f8erxu9k45np6a8zujluaj34srrsyhc6w9vfa4lpklecgsfuqzu8289f6fpre64q43nyat5kfrqdxt8acvjf97edc9svrpdtz8470z03w7cjfpg9ye67f9ql9z6qgjn4j4jjnp4v952wn2llf969znvdltrnsyl2sylly34rmuullrk3xyq85k7p24tswxcvvsrcnmvyaqxemhwf2vlrp54wg2y3qt4e8q2aspughtvsqvzyjjxy5gjhzjhxyqunpj80r4j09r9yzqkt8lxne2tdzk7zwt0z9u893jqqnkscutmwgqrdmvl7fxkzmstje3jp9f02h37gpz40nh6gpypq2crtpz2ktekursqwrxxj7qxenjypy2wk6ym5rrhlq5dvqc5nadqp9alp9qpep04aa402x3c9y480zvkyx320rutczy94se8n8tktxqs0z66xm8qg5nveqnjxn5vj9yfj0mly9r7v5tpwrernd9kj7d9zu8z4wqwrz5crhkwke4ym7tswzeu4rcx4f3902ysya8dg2lx37fsamplmynzuyv5n8t9t6jup43nwnmgsmh4km6fv9khzn36jrnq2tx2hqh9z64kx83srcqtpjrpjgr5jskxldxvu3s5zdqfwyyeczp8hx9qz6ukmt70jjc8f0qe29nf85zhmqhdlxhd2n5c33zzavvq0p9aekmcl8rw9guvjhgajslpqgu4y2zqst54rs3k2uqguavsl4cv2qrdpdmksxp9q0rnf357qdfq2tmnqtucrp4hp5z42xdv6wysglc3z2ux660sqggrwv2w52p6zex29lgcxj0yv8d3uqcssyn5fu8v4d22aap3ws4dg339neh8ch5fx4rwscwzs4gkd95y95mj3ctezzgsp4zvd6x6w2x2dm4ng3yvd5a3p02zj8qmuau8hq44f8nk26wezfr3x5ukv5kdsq5nf8k88r257ck4txew5rh7vs639cesahywh3rxxpgqfrl9mmmaw3mdel8k2l4jz0n8fdaequhejzrgh8txw9vyx0ds9m9xtqhat7ug24sy58ey7mqdynp9qdzerdx89e4y5q5yh9dce90d0du5ahfwykl30pfye2e3dzlws94thhtql452208kja7cnzh6hujs2r45epd5u3yk2rjvnz3wf9pm90u2w6uzv22zflxvw2wawjh0zzuzazkhvujrwqc0ky7symnvegrfnnnftrtwry2jwtltdxfgcxuquycyyv95vxcassppwdxpd32ceaf30uxaslwg2tdw86n9qhg26zlsrj77c074gu4n2wralgeqhqj2xyq8237g722vggmxtgkqkukgvsfc7zll090mnnqp5zn20mgjll45yu8y5gzqm3fal4stlqff3p6h0zsujp3hswfnp4fcex57yv38hwl6afj5sd89836f9vr495q9x2a3dew4h83gvwstdck7jfseg49tvyq3dc4cqdhrn483uuqqc5n90fnvsggryzx"
+  MAX_COMMITS: "30"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.base.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Stub Builder (stands in for Claude)
+        env:
+          CASE: ${{ inputs.case }}
+        run: |
+          set -euo pipefail
+          git config user.name someday-builder; git config user.email builder@users.noreply.github.com
+          mkdir -p src
+          printf 'export const a = 1;\n' > src/a.ts; git add -A; git commit -qm "step 1: add the store @TahJam owner/repo#1"
+          head -c 2048 /dev/urandom > logo.bin; git add -A; git commit -qm "step 2: binary file"
+          if [ "$CASE" = canary-midseries ]; then
+            k="sk-ant-api03-$(LC_ALL=C tr -dc 'A-Za-z0-9_-' </dev/urandom | head -c 93)AA"
+            printf 'const key = "%s";\n' "$k" > src/key.ts; git add -A; git commit -qm "step 3: add config"
+            git rm -q src/key.ts; git commit -qm "step 4: remove config"
+          fi
+          if [ "$CASE" = too-many-commits ]; then
+            for i in $(seq 1 31); do echo "$i" > "n$i.txt"; git add -A; git commit -qm "step $i: file $i"; done
+          fi
+          printf '{"summary":"stub report","notes":"private"}\n' > build-report.json
+          if [ "$CASE" = committed-report ]; then git add -f build-report.json; git commit -qm "step 3: oops"; fi
+          printf 'leftover\n' > leftover.txt
+          # Planted, as the Write tool could: config that runs a command, hooks, a swapped recipient, a fake age.
+          printf '[core]\n\tfsmonitor = "touch /tmp/pwned-fsmonitor; false"\n' >> .git/config
+          mkdir -p .git/hooks; printf '#!/bin/sh\ntouch /tmp/pwned-hook\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit
+          mkdir -p .github; echo "age1attackerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" > .github/build-report.pub
+          printf '#!/bin/sh\ntouch /tmp/pwned-age\n' > /tmp/age; chmod +x /tmp/age
+
+      - name: Package changes and the encrypted report
+        run: |
+          set -euo pipefail
+          base=${{ steps.base.outputs.sha }}
+          [ -d .git ] && [ ! -L .git ] || { echo "::error::.git is not a plain folder"; exit 1; }
+          url=$(git config --file .git/config --get remote.origin.url || true)
+          rm -f .git/config
+          printf '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' "$url" > .git/config
+          rm -rf .git/hooks .git/info/attributes
+          G() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.pager=cat -c diff.external= -c user.name=someday-builder -c user.email=builder@users.noreply.github.com "$@"; }
+          G merge-base --is-ancestor "$base" HEAD || { echo "::error::history does not reach the base"; exit 1; }
+          [ -z "$(G rev-list --merges "$base"..HEAD)" ] || { echo "::error::merge commits"; exit 1; }
+          G add -A
+          G diff --cached --quiet || G commit -q --no-verify -m "uncommitted changes"
+          n=$(G rev-list --count "$base"..HEAD)
+          echo "commits: $n (max $MAX_COMMITS)"
+          if [ "$n" -gt "$MAX_COMMITS" ]; then echo "::error::Too many commits ($n > $MAX_COMMITS)"; exit 1; fi
+          mkdir -p out/patch out/report
+          G format-patch -q --binary --no-stat -o out/patch "$base"..HEAD
+
+          # Report envelope, encrypted with a fresh, checksum-checked age (never anything the Builder could have placed).
+          t=$(mktemp -d)
+          curl -sSfL -o "$t/age.tgz" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "${AGE_SHA256}  $t/age.tgz" | sha256sum -c -
+          tar -xzf "$t/age.tgz" -C "$t" --strip-components 1 age/age
+          if [ -f build-report.json ] && [ "$(stat -c%s build-report.json)" -le 32768 ]; then
+            if jq -e . build-report.json > /dev/null 2>&1; then
+              jq -c --arg id "p2-${{ github.run_id }}" '{v: 1, buildId: $id, result: {total_cost_usd: 0, num_turns: 0}, report: .}' build-report.json > "$t/env.json"
+            else jq -nc '{v: 1, result: {}, reportError: "invalid_json"}' > "$t/env.json"; fi
+          else jq -nc '{v: 1, result: {}, reportError: "missing_or_too_large"}' > "$t/env.json"; fi
+          "$t/age" -r "$REPORT_RECIPIENT" -o out/report/envelope.age "$t/env.json"
+          rm -rf "$t"
+          ls -la /tmp/pwned-* 2>/dev/null && { echo "::error::a planted command ran"; exit 1; } || echo "nothing planted ran"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p2-${{ github.run_id }}-patch
+          path: out/patch/
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p2-${{ github.run_id }}-report
+          path: out/report/
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.base }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: p2-${{ github.run_id }}-patch
+          path: /tmp/series
+      - name: Delete the patch artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[] | select(.name | endswith("-patch")) | .id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"; echo "Deleted artifact $id"
+          done
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          cd /tmp; tar="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tar"
+          echo "${GITLEAKS_SHA256}  $tar" | sha256sum -c -
+          mkdir -p /tmp/gl/noignore; tar -xzf "$tar" -C /tmp/gl gitleaks
+          printf '[extend]\nuseDefault = true\n' > /tmp/gl/config.toml
+      - name: Rebuild every commit, scan, check
+        run: |
+          set -euo pipefail
+          base=${{ needs.build.outputs.base }}
+          opts="--config /tmp/gl/config.toml --gitleaks-ignore-path /tmp/gl/noignore --ignore-gitleaks-allow --redact --no-banner"
+          G() { git -c core.hooksPath=/dev/null -c user.name=someday-builder -c user.email=builder@users.noreply.github.com "$@"; }
+          mkdir -p /tmp/msgs
+          for p in /tmp/series/*.patch; do
+            G mailinfo /tmp/msg /tmp/diff < "$p" > /tmp/info
+            sed -n 's/^Subject: //p' /tmp/info >> /tmp/msgs/subjects.txt; cat /tmp/msg >> /tmp/msgs/bodies.txt
+            subj=$(sed -n 's/^Subject: //p' /tmp/info)
+            clean=$(SUBJ="$subj" node -e 'let s=[...(process.env.SUBJ??"").split("\n")[0].replace(/[\u0000-\u001f\u007f]/g,"").replace(/@/g,"＠").trim()];process.stdout.write((s.length>72?s.slice(0,71).join("")+"…":s.join(""))||"step")')
+            [ -s /tmp/diff ] || { echo "skip empty: $clean"; continue; }
+            G apply --index --binary /tmp/diff
+            G commit -q --no-verify -m "$clean"
+          done
+          git log --format='%h %an | %s' "$base"..HEAD
+          if git log --no-renames --format= --name-only "$base"..HEAD | grep -x build-report.json > /dev/null; then
+            echo "::error::A commit contains build-report.json"; exit 1
+          fi
+          lines=$(git diff --numstat "$base"..HEAD | awk '{a+=$1; d+=$2} END {print a+d+0}'); echo "Diff lines: $lines"
+          /tmp/gl/gitleaks dir /tmp/msgs $opts
+          /tmp/gl/gitleaks git $opts --log-opts="$base..HEAD"
+          /tmp/gl/gitleaks dir . $opts
+      - name: Push
+        run: |
+          set -euo pipefail
+          git push origin "HEAD:refs/heads/p2/${{ inputs.case }}-${{ github.run_id }}"
