@@ -3,9 +3,14 @@
   "model": "claude-sonnet-5-5",
   "maxTurns": 80,
   "timeoutMinutes": 45,
-  "maxBudgetUsd": 1.5,
+  "maxBudgetUsd": 3.5,
   "maxDiffLines": 4000,
   "maxCommits": 30,
+  "check": {
+    "maxDiffLines": 4000,
+    "maxLockfileLines": 3000,
+    "testTimeoutMinutes": 15
+  },
   "allowedTools": [
     "Read",
     "Write",
