@@ -1,0 +1,208 @@
+# PR guards (phase 4c). Runs on every PR; the repo's ruleset requires the final "check" job.
+#
+# Guarantees enforced here, in code:
+#   - Every script and limit comes from the PR's base commit (the merge's first parent), never from
+#     the PR's own tree: a PR can't change what checks it.
+#   - No job references a secret, the token is read-only, and no checkout keeps it on disk, so the
+#     project's tests (the Builder's code) can't reach anything of ours.
+#   - One job per guard, so the orchestrator can say which failed from job names alone.
+#
+# The checkout is the PR's merge commit: HEAD^1 is the base branch, HEAD^2 the PR's head.
+
+name: check
+run-name: "check ${{ github.event.pull_request.head.sha }}"
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      max_diff_lines: ${{ steps.read.outputs.max_diff_lines }}
+      max_lockfile_lines: ${{ steps.read.outputs.max_lockfile_lines }}
+      test_timeout_minutes: ${{ steps.read.outputs.test_timeout_minutes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: read
+        run: |
+          set -euo pipefail
+          git cat-file blob HEAD^1:.github/build-policy.json > "$RUNNER_TEMP/policy.json"
+          num() {
+            v=$(jq -r "$1" "$RUNNER_TEMP/policy.json")
+            case "$v" in ''|*[!0-9]*) echo "::error::build-policy.json: $1 must be a whole number"; exit 1 ;; esac
+            echo "$v"
+          }
+          {
+            echo "max_diff_lines=$(num '.check.maxDiffLines // .maxDiffLines')"
+            echo "max_lockfile_lines=$(num '.check.maxLockfileLines // 3000')"
+            echo "test_timeout_minutes=$(num '.check.testTimeoutMinutes // 15')"
+          } >> "$GITHUB_OUTPUT"
+
+  protected-files:
+    needs: policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check protected files
+        run: |
+          set -euo pipefail
+          git cat-file blob HEAD^1:.github/scripts/check-protected.sh > "$RUNNER_TEMP/check-protected.sh"
+          bash "$RUNNER_TEMP/check-protected.sh" HEAD^1 HEAD^2 "${{ needs.policy.outputs.max_lockfile_lines }}"
+
+  diff-size:
+    needs: policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check diff size
+        run: |
+          set -euo pipefail
+          # A binary file counts as one line.
+          lines=$(git -c core.hooksPath=/dev/null diff --no-renames --numstat HEAD^1...HEAD^2 \
+            | awk '{ if ($1 == "-") n += 1; else n += $1 + $2 } END { print n + 0 }')
+          max="${{ needs.policy.outputs.max_diff_lines }}"
+          echo "Diff lines: $lines (max $max)"
+          if [ "$lines" -gt "$max" ]; then echo "::error::Diff too large ($lines > $max)"; exit 1; fi
+
+  readme:
+    needs: policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check README sections
+        run: |
+          set -euo pipefail
+          git cat-file blob HEAD^1:.github/scripts/check-readme.sh > "$RUNNER_TEMP/check-readme.sh"
+          bash "$RUNNER_TEMP/check-readme.sh" README.md
+
+  secrets:
+    needs: policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      # gitleaks_8.30.1_linux_x64.tar.gz, from the release's checksums file (read 2026-12-18).
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks (pinned, checksum checked)
+        run: |
+          set -euo pipefail
+          g="$RUNNER_TEMP/gl"
+          mkdir -p "$g/noignore" "$g/msgs"
+          tar="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$g/$tar" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tar"
+          echo "${GITLEAKS_SHA256}  $g/$tar" | sha256sum -c -
+          tar -xzf "$g/$tar" -C "$g" gitleaks
+          printf '[extend]\nuseDefault = true\n' > "$g/config.toml"
+      - name: Scan the PR's commits, messages and tree
+        # Config and ignore path from this workflow: a .gitleaks.toml, .gitleaksignore or
+        # "gitleaks:allow" comment in the PR is ignored. gitleaks git skips commit messages (4b P3).
+        run: |
+          set -euo pipefail
+          unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+          g="$RUNNER_TEMP/gl"
+          opts="--config $g/config.toml --gitleaks-ignore-path $g/noignore --ignore-gitleaks-allow --max-decode-depth 2 --redact --no-banner"
+          git -c core.hooksPath=/dev/null log --format='%B' HEAD^1..HEAD^2 > "$g/msgs/messages.txt"
+          "$g/gitleaks" dir "$g/msgs" $opts
+          "$g/gitleaks" git . $opts --log-opts="HEAD^1..HEAD^2"
+          "$g/gitleaks" dir . $opts
+
+  tests:
+    needs: policy
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.policy.outputs.test_timeout_minutes) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: stack
+        name: Detect the stack
+        run: |
+          set -euo pipefail
+          git cat-file blob HEAD^1:.github/scripts/detect-stack.sh > "$RUNNER_TEMP/detect-stack.sh"
+          stacks=$(bash "$RUNNER_TEMP/detect-stack.sh" .)
+          echo "Stacks: $stacks"
+          for s in node python; do
+            if echo "$stacks" | grep -x "$s" > /dev/null; then echo "$s=true"; else echo "$s=false"; fi
+          done >> "$GITHUB_OUTPUT"
+          [ -f .nvmrc ] && echo "nvmrc=true" >> "$GITHUB_OUTPUT" || true
+          [ -f .python-version ] && echo "pyversion=true" >> "$GITHUB_OUTPUT" || true
+
+      - if: steps.stack.outputs.node == 'true' && steps.stack.outputs.nvmrc == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - if: steps.stack.outputs.node == 'true' && steps.stack.outputs.nvmrc != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Node tests
+        if: steps.stack.outputs.node == 'true'
+        run: |
+          set -euo pipefail
+          node -e 'const p = require("./package.json"); if (!p.scripts || !p.scripts.test) { console.log("::error::package.json has no \"test\" script"); process.exit(1) }'
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm test
+
+      - if: steps.stack.outputs.python == 'true' && steps.stack.outputs.pyversion == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - if: steps.stack.outputs.python == 'true' && steps.stack.outputs.pyversion != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Python tests
+        if: steps.stack.outputs.python == 'true'
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip > /dev/null
+          if [ -f requirements.txt ]; then python -m pip install -r requirements.txt
+          elif [ -f pyproject.toml ]; then python -m pip install .
+          fi
+          if [ -f requirements-dev.txt ]; then python -m pip install -r requirements-dev.txt; fi
+          if [ -f manage.py ]; then python manage.py test; else python -m pytest; fi
+
+  check:
+    needs: [policy, protected-files, diff-size, readme, secrets, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every guard passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null || { echo "::error::A check failed"; exit 1; }
