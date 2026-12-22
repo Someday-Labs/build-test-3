@@ -1,0 +1,47 @@
+# P1 (phase 4c): what the someday-guards ruleset refuses to an actor that can't bypass it: the
+# workflow's own GITHUB_TOKEN. Lives only in the throwaway repo Someday-Labs/build-test-3 as
+# .github/workflows/p4c-refuse.yml. Every step expects a refusal and reports it; nothing should land.
+name: p4c-refuse
+run-name: "p4c-refuse ${{ inputs.pr }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "A PR number whose check failed (to try merging it)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refuse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 2
+      - name: Try a direct push, a force push and a merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          set -uo pipefail
+          git config user.name p4c && git config user.email p4c@example.invalid
+          landed=0
+          echo "p4c $(date -u +%s)" > p4c-direct.txt
+          git add p4c-direct.txt && git commit -qm "p4c: direct push (must be refused)"
+          if git push origin HEAD:main; then echo "RESULT direct push: LANDED"; landed=1; else echo "RESULT direct push: refused"; fi
+
+          # Main's parent: a non-fast-forward rewrite of main.
+          git reset -q --hard HEAD~2
+          if git push --force origin HEAD:main; then echo "RESULT force push: LANDED"; landed=1; else echo "RESULT force push: refused"; fi
+
+          if [ -n "$PR" ]; then
+            if gh pr merge "$PR" --merge -R "$GITHUB_REPOSITORY"; then echo "RESULT merge of #$PR: LANDED"; landed=1; else echo "RESULT merge of #$PR: refused"; fi
+          fi
+          exit $landed
