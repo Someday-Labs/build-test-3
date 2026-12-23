@@ -26,7 +26,7 @@ printf '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false
 rm -rf .git/hooks .git/info/attributes
 G() {
   git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.pager=cat -c diff.external= \
-    -c user.name=someday-builder -c user.email=builder@users.noreply.github.com "$@"
+    -c user.name=someday-builder -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" "$@"
 }
 
 G merge-base --is-ancestor "$base" HEAD || { echo "::error::The Builder's history doesn't start from the base commit"; exit 1; }
