@@ -117,24 +117,19 @@ jobs:
         run: |
           set -euo pipefail
           g="$RUNNER_TEMP/gl"
-          mkdir -p "$g/noignore" "$g/msgs"
+          mkdir -p "$g/msgs"
           tar="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           curl -sSfL -o "$g/$tar" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tar"
           echo "${GITLEAKS_SHA256}  $g/$tar" | sha256sum -c -
           tar -xzf "$g/$tar" -C "$g" gitleaks
-          printf '[extend]\nuseDefault = true\n' > "$g/config.toml"
       - name: Scan the PR's commits, messages and tree
-        # Config and ignore path from this workflow: a .gitleaks.toml, .gitleaksignore or
-        # "gitleaks:allow" comment in the PR is ignored. gitleaks git skips commit messages (4b P3).
+        # Our config, never the PR's: .gitleaks.toml, .gitleaksignore and "gitleaks:allow" are ignored.
         run: |
           set -euo pipefail
-          unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
           g="$RUNNER_TEMP/gl"
-          opts="--config $g/config.toml --gitleaks-ignore-path $g/noignore --ignore-gitleaks-allow --max-decode-depth 2 --redact --no-banner"
+          git cat-file blob HEAD^1:.github/scripts/scan-secrets.sh > "$g/scan-secrets.sh"
           git -c core.hooksPath=/dev/null log --format='%B' HEAD^1..HEAD^2 > "$g/msgs/messages.txt"
-          "$g/gitleaks" dir "$g/msgs" $opts
-          "$g/gitleaks" git . $opts --log-opts="HEAD^1..HEAD^2"
-          "$g/gitleaks" dir . $opts
+          bash "$g/scan-secrets.sh" "$g/gitleaks" HEAD^1..HEAD^2 "$g/msgs"
 
   tests:
     needs: policy
