@@ -1,16 +1,10 @@
-# Project name
+# Fixture
 
-One-line description of the idea.
-
-## Run it
-
-```sh
-# commands to install and run
-```
+A tiny fixture for the phase 4c checks.
 
 ## What works
 
-_Nothing yet._
+Adding two numbers, with tests.
 
 ## What's faked
 
@@ -18,4 +12,4 @@ _Nothing yet._
 
 ## Next steps
 
-_To be filled in by the first build._
+- Nothing; it's a fixture.
