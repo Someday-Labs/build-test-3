@@ -14,7 +14,7 @@ mkdir -p "$msgs"
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
-G() { git -c core.hooksPath=/dev/null -c user.name=someday-builder -c user.email=builder@users.noreply.github.com "$@"; }
+G() { git -c core.hooksPath=/dev/null -c user.name=someday-builder -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" "$@"; }
 
 [ "$(G rev-parse HEAD)" = "$(G rev-parse "$base^{commit}")" ] || { echo "::error::publish must start at the base commit"; exit 1; }
 shopt -s nullglob
