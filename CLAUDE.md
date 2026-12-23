@@ -13,8 +13,16 @@ You are building a spike: the smallest working version of an idea, so its owner 
 - Add a few tests for the core logic. Run them before you finish.
 - Keep the change focused. Don't scaffold features the task doesn't ask for.
 
+## Tests
+Every pull request runs the project's tests in CI with the standard command for its stack, found from files at the repository root. Make that command pass:
+- **Node** (`package.json`): `npm test`. Define a `test` script. CI runs `npm ci` if `package-lock.json` exists, otherwise `npm install`, on Node 24 unless `.nvmrc` says otherwise.
+- **Python** (`requirements.txt`, `pyproject.toml` or `manage.py`): `python manage.py test` for a Django project, otherwise `python -m pytest`. Put runtime dependencies in `requirements.txt` and test-only ones (such as `pytest`) in `requirements-dev.txt`. CI uses Python 3.13 unless `.python-version` says otherwise.
+
+A project with neither fails its check. Use only these stacks.
+
 ## Your shell
-- Your Bash commands run in a sandbox: they can write only inside this repository and a temp folder, and reach only the npm registry. Create and change files with your editing tools, not shell redirects. Run each command on its own: a command that also writes a file is refused. If an install or command is blocked, say so in your report instead of working around it.
+- Your Bash commands run in a sandbox: they can write only inside this repository and a temp folder, and reach only the npm registry and PyPI. Create and change files with your editing tools, not shell redirects. Run each command on its own: a command that also writes a file is refused. If an install or command is blocked, say so in your report instead of working around it.
+- Python: make a virtual environment in the repository with `python3 -m venv .venv`, then run everything through it, such as `.venv/bin/python -m pip install -r requirements.txt` and `.venv/bin/python -m pytest`. `.venv/` is git-ignored.
 
 ## Commits
 - Commit once after each step of `## Build` in `TASK.md`: `git add` the files, then `git commit -m "step N: <what you did>"` as its own command. N is the step's number; keep the message to one line.
@@ -23,7 +31,7 @@ You are building a spike: the smallest working version of an idea, so its owner 
 - Never push, amend, rebase or change git's config.
 
 ## Don't
-- Don't edit `.github/`, `CLAUDE.md` or `TASK.md`.
+- Don't edit `.github/`, `CLAUDE.md`, `TASK.md` or `LICENSE`. A pull request that changes any of them fails its check, and so does one whose lockfile changes by more than a few thousand lines.
 - Don't add secrets, keys or tokens to any file. Use environment variables and document them in `.env.example`.
 - Don't commit `build-report.json`.
 
