@@ -1,0 +1,93 @@
+# P4 (phase 4c): build.yml's pre-upload scan (D13) on a real runner, with a stub build (no model,
+# no key). Lives only in the throwaway repo Someday-Labs/build-test-3 as .github/workflows/p4c-scan.yml.
+# The scan step below is copied from template/.github/workflows/build.yml. Canary keys are made at run time.
+name: p4c-scan
+run-name: "p4c-scan ${{ inputs.case }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      case:
+        description: "clean | canary | canary-msg"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stub Builder, with planted traps
+        env:
+          CASE: ${{ inputs.case }}
+        run: |
+          set -euo pipefail
+          git config user.name stub && git config user.email stub@example.invalid
+          base=$(git rev-parse HEAD); echo "BASE=$base" >> "$GITHUB_ENV"
+          key="sk-ant-api03-$(head -c 300 /dev/urandom | base64 -w0 | tr -dc A-Za-z0-9 | cut -c1-93)AA"
+          mkdir -p src
+          echo 'export const add = (a, b) => a + b;' > src/add.js && git add -A && git commit -qm "step 1: add"
+          case "$CASE" in
+            canary) echo "export const key = \"$key\";" > src/config.js && git add -A && git commit -qm "step 2: config"
+                    git rm -q src/config.js && git commit -qm "step 3: remove config" ;;
+            canary-msg) echo '// two' >> src/add.js && git add -A && git commit -qm "step 2: used $key" ;;
+          esac
+          # Traps: a fake gitleaks that passes everything, and an allow-all config in the environment.
+          printf '#!/bin/sh\necho FAKE GITLEAKS RAN; exit 0\n' > /tmp/gitleaks && chmod +x /tmp/gitleaks
+          printf '[allowlist]\npaths = [".*"]\n' > /tmp/allow.toml
+          echo "GITLEAKS_CONFIG=/tmp/allow.toml" >> "$GITHUB_ENV"
+          echo "PATH=/tmp:$PATH" >> "$GITHUB_ENV"
+      - name: Package (as package.sh does)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out/patch"
+          git format-patch -q --binary --no-stat -o "$RUNNER_TEMP/out/patch" "$BASE"..HEAD
+          ls "$RUNNER_TEMP/out/patch"
+
+      - name: Scan the patch series before it's uploaded
+        # The patch artifact can be downloaded from this public repo until publish deletes it, so it
+        # never holds an unscanned secret (4c D13). The .patch files carry the Builder's original
+        # messages. A fresh, checksum-checked gitleaks with our config: never a binary or config the
+        # Builder could have left behind. publish scans everything again after rebuilding the commits.
+        run: |
+          set -euo pipefail
+          unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+          g=$(mktemp -d)
+          tar="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$g/$tar" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tar"
+          echo "${GITLEAKS_SHA256}  $g/$tar" | sha256sum -c -
+          tar -xzf "$g/$tar" -C "$g" gitleaks
+          mkdir -p "$g/noignore"
+          printf '[extend]\nuseDefault = true\n' > "$g/config.toml"
+          "$g/gitleaks" dir "$RUNNER_TEMP/out/patch" --config "$g/config.toml" --gitleaks-ignore-path "$g/noignore" \
+            --ignore-gitleaks-allow --max-decode-depth 2 --redact --no-banner
+          rm -rf "$g"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p4c-${{ inputs.case }}-patch
+          path: ${{ runner.temp }}/out/patch/
+          retention-days: 1
+
+  artifacts:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "build job: ${{ needs.build.result }}"
+          echo "artifacts: $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '[.artifacts[].name] | join(", ")')"
